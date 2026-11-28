@@ -59,24 +59,54 @@ Return only valid JSON:
 }
 `;
 
-    const response = await Promise.race([
-      ai.models.generateContent({
-        model: "gemini-3.6-flash",
-        contents: prompt,
-        config: {
-          temperature: 0.3,
-          responseMimeType: "application/json"
-        }
-      }),
-      new Promise((_, reject) =>
-        setTimeout(
-          () => reject(new Error("Gemini request timed out. Please try again.")),
-          55000
-        )
-      )
-    ]);
+    // Gemini request with automatic retry
+    let response;
 
-    const text = response.text;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        response = await Promise.race([
+          ai.models.generateContent({
+            model: "gemini-3.6-flash",
+            contents: prompt,
+            config: {
+              temperature: 0.3,
+              responseMimeType: "application/json"
+            }
+          }),
+          new Promise((_, reject) =>
+            setTimeout(
+              () => reject(new Error("Gemini request timed out. Please try again.")),
+              40000
+            )
+          )
+        ]);
+
+        break;
+
+      } catch (error) {
+        const status = Number(error.status || error.code);
+        const message = String(error.message || "");
+
+        const isTemporaryError =
+          status === 503 ||
+          status === 429 ||
+          /503|429|UNAVAILABLE|RESOURCE_EXHAUSTED/.test(message);
+
+        if (!isTemporaryError || attempt === 2) {
+          throw error;
+        }
+
+        const delay = 1000 * Math.pow(2, attempt);
+
+        console.log(
+          `Gemini temporarily unavailable. Retry ${attempt + 1} in ${delay}ms`
+        );
+
+        await new Promise(resolve => setTimeout(resolve, delay));
+      }
+    }
+
+    const text = response?.text;
 
     if (!text) {
       throw new Error("Gemini returned an empty response.");
