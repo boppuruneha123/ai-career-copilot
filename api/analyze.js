@@ -2,6 +2,42 @@
 const { GoogleGenAI } = require("@google/genai");
 
 module.exports = async function handler(req, res) {
+  const apiKey = process.env.GEMINI_API_KEY;
+
+  if (!apiKey) {
+    return res.status(500).json({
+      error: "Gemini API key is missing in Vercel."
+    });
+  }
+
+  const ai = new GoogleGenAI({ apiKey });
+
+  // STEP 1: Check available Gemini models
+  if (req.method === "GET") {
+    try {
+      const models = await ai.models.list();
+      const availableModels = [];
+
+      for await (const model of models) {
+        if (model.supportedActions?.includes("generateContent")) {
+          availableModels.push(model.name);
+        }
+      }
+
+      return res.status(200).json({
+        availableModels
+      });
+
+    } catch (error) {
+      console.error("Model list error:", error);
+
+      return res.status(500).json({
+        error: error.message || "Could not retrieve Gemini models."
+      });
+    }
+  }
+
+  // STEP 2: Allow only POST for resume analysis
   if (req.method !== "POST") {
     return res.status(405).json({
       error: "Method not allowed"
@@ -9,14 +45,6 @@ module.exports = async function handler(req, res) {
   }
 
   try {
-    const apiKey = process.env.GEMINI_API_KEY;
-
-    if (!apiKey) {
-      return res.status(500).json({
-        error: "Gemini API key is missing in Vercel."
-      });
-    }
-
     const { resume, jobDesc, systemPrompt } = req.body || {};
 
     if (
@@ -35,8 +63,6 @@ module.exports = async function handler(req, res) {
         error: "Resume or job description is too long."
       });
     }
-
-    const ai = new GoogleGenAI({ apiKey });
 
     const prompt = `
 ${systemPrompt || "You are an expert career coach and ATS specialist."}
@@ -59,7 +85,7 @@ Return only valid JSON:
 }
 `;
 
-    // Gemini request with a 20-second timeout
+    // STEP 3: Generate ATS analysis with timeout
     async function generateWithTimeout() {
       let timeoutId;
 
@@ -91,7 +117,7 @@ Return only valid JSON:
 
     let response;
 
-    // Maximum two attempts, only for temporary API errors
+    // STEP 4: Retry temporary API errors once
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         response = await generateWithTimeout();
@@ -116,6 +142,7 @@ Return only valid JSON:
       }
     }
 
+    // STEP 5: Validate Gemini response
     const text = response?.text;
 
     if (!text) {
