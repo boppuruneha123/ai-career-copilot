@@ -59,12 +59,12 @@ Return only valid JSON:
 }
 `;
 
-    // Gemini request with automatic retry
-    let response;
+    // Gemini request with a 20-second timeout
+    async function generateWithTimeout() {
+      let timeoutId;
 
-    for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        response = await Promise.race([
+        return await Promise.race([
           ai.models.generateContent({
             model: "gemini-3.6-flash",
             contents: prompt,
@@ -73,14 +73,28 @@ Return only valid JSON:
               responseMimeType: "application/json"
             }
           }),
-          new Promise((_, reject) =>
-            setTimeout(
-              () => reject(new Error("Gemini request timed out. Please try again.")),
-              40000
-            )
-          )
-        ]);
 
+          new Promise((_, reject) => {
+            timeoutId = setTimeout(() => {
+              reject(
+                new Error(
+                  "Gemini is taking too long to respond. Please try again."
+                )
+              );
+            }, 20000);
+          })
+        ]);
+      } finally {
+        clearTimeout(timeoutId);
+      }
+    }
+
+    let response;
+
+    // Maximum two attempts, only for temporary API errors
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        response = await generateWithTimeout();
         break;
 
       } catch (error) {
@@ -92,17 +106,13 @@ Return only valid JSON:
           status === 429 ||
           /503|429|UNAVAILABLE|RESOURCE_EXHAUSTED/.test(message);
 
-        if (!isTemporaryError || attempt === 2) {
+        if (!isTemporaryError || attempt === 1) {
           throw error;
         }
 
-        const delay = 1000 * Math.pow(2, attempt);
+        console.log("Gemini temporarily unavailable. Retrying once...");
 
-        console.log(
-          `Gemini temporarily unavailable. Retry ${attempt + 1} in ${delay}ms`
-        );
-
-        await new Promise(resolve => setTimeout(resolve, delay));
+        await new Promise(resolve => setTimeout(resolve, 1000));
       }
     }
 
@@ -122,10 +132,10 @@ Return only valid JSON:
 
     if (
       typeof analysis.ats_score !== "number" ||
+      typeof analysis.summary !== "string" ||
       !Array.isArray(analysis.strengths) ||
       !Array.isArray(analysis.missing_keywords) ||
-      !Array.isArray(analysis.improvements) ||
-      typeof analysis.summary !== "string"
+      !Array.isArray(analysis.improvements)
     ) {
       throw new Error("Gemini response format is incomplete.");
     }
