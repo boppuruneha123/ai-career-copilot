@@ -2,7 +2,6 @@
 const { GoogleGenAI } = require("@google/genai");
 
 module.exports = async function handler(req, res) {
-  // Allow only POST requests
   if (req.method !== "POST") {
     return res.status(405).json({
       error: "Method not allowed"
@@ -10,16 +9,14 @@ module.exports = async function handler(req, res) {
   }
 
   try {
-    // Read the API key from Vercel's environment variables
     const apiKey = process.env.GEMINI_API_KEY;
 
     if (!apiKey) {
       return res.status(500).json({
-        error: "Gemini API key is not configured on the server."
+        error: "Gemini API key is missing in Vercel."
       });
     }
 
-    // Get resume and job description from the frontend
     const { resume, jobDesc, systemPrompt } = req.body || {};
 
     if (
@@ -35,7 +32,7 @@ module.exports = async function handler(req, res) {
 
     if (resume.length > 30000 || jobDesc.length > 20000) {
       return res.status(400).json({
-        error: "The resume or job description is too long."
+        error: "Resume or job description is too long."
       });
     }
 
@@ -44,7 +41,7 @@ module.exports = async function handler(req, res) {
     const prompt = `
 ${systemPrompt || "You are an expert career coach and ATS specialist."}
 
-Analyze the following resume against the job description.
+Analyze the resume against the job description.
 
 RESUME:
 ${resume}
@@ -52,7 +49,7 @@ ${resume}
 JOB DESCRIPTION:
 ${jobDesc}
 
-Return only a valid JSON object with these fields:
+Return only valid JSON:
 {
   "ats_score": 0,
   "summary": "Overall assessment",
@@ -62,14 +59,22 @@ Return only a valid JSON object with these fields:
 }
 `;
 
-    const response = await ai.models.generateContent({
-      model: "gemini-3.8-flash",
-      contents: prompt,
-      config: {
-        temperature: 0.3,
-        responseMimeType: "application/json"
-      }
-    });
+    const response = await Promise.race([
+      ai.models.generateContent({
+        model: "gemini-3.8-flash",
+        contents: prompt,
+        config: {
+          temperature: 0.3,
+          responseMimeType: "application/json"
+        }
+      }),
+      new Promise((_, reject) =>
+        setTimeout(
+          () => reject(new Error("Gemini request timed out. Please try again.")),
+          55000
+        )
+      )
+    ]);
 
     const text = response.text;
 
@@ -77,15 +82,22 @@ Return only a valid JSON object with these fields:
       throw new Error("Gemini returned an empty response.");
     }
 
-    const analysis = JSON.parse(text);
+    let analysis;
+
+    try {
+      analysis = JSON.parse(text);
+    } catch {
+      throw new Error("Gemini returned invalid JSON.");
+    }
 
     if (
       typeof analysis.ats_score !== "number" ||
       !Array.isArray(analysis.strengths) ||
       !Array.isArray(analysis.missing_keywords) ||
-      !Array.isArray(analysis.improvements)
+      !Array.isArray(analysis.improvements) ||
+      typeof analysis.summary !== "string"
     ) {
-      throw new Error("Gemini returned an unexpected response format.");
+      throw new Error("Gemini response format is incomplete.");
     }
 
     return res.status(200).json(analysis);
@@ -94,7 +106,7 @@ Return only a valid JSON object with these fields:
     console.error("Gemini analysis error:", error);
 
     return res.status(500).json({
-      error: "Analysis failed. Please try again."
+      error: error.message || "Unknown server error"
     });
   }
 };
