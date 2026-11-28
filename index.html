@@ -393,53 +393,37 @@ footer a:hover { text-decoration: underline; }
 
 <footer>
   <!-- ✏️ CUSTOMIZE: Change footer text to your name -->
-  <p>Built by <strong>[Your Name]</strong> · ApnoAI AI/ML Intern · October 2026</p>
+  <p>Built as an ApnoAI AI/ML Internship Project · 2026</p>
   <p style="margin-top: 6px;">Powered by Google Gemini API · <a href="https://apnoai.com">apnoai.com</a></p>
 </footer>
 
 <script>
-/* ═══════════════════════════════════════════════════
-   🔑 STEP 1: PASTE YOUR GEMINI API KEY BELOW
-   Get free key from: https://aistudio.google.com
-   ═══════════════════════════════════════════════════ */
+/*
+  The Gemini API key is stored securely in Vercel Environment Variables.
+  The browser calls /api/analyze; never put the API key in this file.
+*/
 
-
-/* ═══════════════════════════════════════════════════
-   🧠 STEP 2: CUSTOMIZE YOUR SYSTEM PROMPT
-   This is the "brain" of your AI. Edit it to change
-   how the AI analyzes resumes.
-   
-   Try these variations:
-   - Option A: General career coach (default)
-   - Option B: Tech recruiter (focus on coding skills)
-   - Option C: Fresh grad advisor (focus on internships)
-   ═══════════════════════════════════════════════════ */
 const SYSTEM_PROMPT = `You are an expert career coach and ATS (Applicant Tracking System) specialist with 10+ years of experience helping professionals land their dream jobs at top companies.
 
 Your task: Analyze the provided resume against the job description and provide detailed, actionable feedback.
 
-You MUST return your analysis as a valid JSON object with these exact fields:
+Return only a valid JSON object with these exact fields:
 {
-  "ats_score": <number 0-100, where 100 is perfect match>,
-  "summary": "<2-3 sentence overall assessment, specific and data-backed>",
-  "strengths": ["<strength 1>", "<strength 2>", "<strength 3>", "<strength 4>"],
-  "missing_keywords": ["<keyword 1>", "<keyword 2>", "<keyword 3>", "<keyword 4>", "<keyword 5>"],
-  "improvements": ["<specific actionable improvement 1>", "<specific actionable improvement 2>", "<specific actionable improvement 3>"]
+  "ats_score": 0,
+  "summary": "A 2-3 sentence overall assessment",
+  "strengths": ["Strength 1", "Strength 2"],
+  "missing_keywords": ["Keyword 1", "Keyword 2"],
+  "improvements": ["Specific improvement 1", "Specific improvement 2"]
 }
 
 Rules:
-- Be SPECIFIC and DATA-BACKED. Use numbers where possible (e.g., "3 years experience" not "good experience")
-- Focus on ACTIONABLE advice, not generic feedback
-- missing_keywords must be actual keywords from the job description that are NOT in the resume
-- strengths must highlight what the resume does WELL
-- improvements must be specific changes the candidate can make
-- Keep each item concise (1-2 sentences max)
-- If information is missing, note it as a gap
-- Do NOT include any text outside the JSON object`;
-
-/* ═══════════════════════════════════════════════════
-   ⚙️ CORE LOGIC — Do not edit unless you know JS
-   ═══════════════════════════════════════════════════ */
+- ats_score must be a number from 0 to 100.
+- Be specific and use evidence from the resume and job description.
+- missing_keywords must be relevant words from the job description that are absent from the resume.
+- strengths must describe genuine strengths in the resume.
+- improvements must be specific and actionable.
+- Keep each item concise.
+- Do not include text outside the JSON object.`;
 
 async function analyzeResume() {
   const resume = document.getElementById('resume').value.trim();
@@ -447,7 +431,6 @@ async function analyzeResume() {
   const resultsDiv = document.getElementById('results');
   const analyzeBtn = document.getElementById('analyzeBtn');
 
-  // Validation
   if (!resume || !jobDesc) {
     resultsDiv.innerHTML = `
       <div class="error-box">
@@ -472,7 +455,6 @@ async function analyzeResume() {
     return;
   }
 
-  // Show loading
   analyzeBtn.disabled = true;
   analyzeBtn.innerHTML = '<span class="spinner" style="width: 20px; height: 20px; border-width: 2px;"></span> AI is analyzing...';
   resultsDiv.innerHTML = `
@@ -483,46 +465,36 @@ async function analyzeResume() {
     </div>`;
 
   try {
-    const userPrompt = `Resume:\n${resume}\n\nJob Description:\n${jobDesc}\n\nProvide your analysis as a JSON object with the exact fields specified.`;
-
-   const response = await fetch('/api/analyze', {
-    method: 'POST',
-    headers: {
+    const response = await fetch('/api/analyze', {
+      method: 'POST',
+      headers: {
         'Content-Type': 'application/json'
-    },
-    body: JSON.stringify({
-        resume: resume,
-        jobDesc: jobDesc,
+      },
+      body: JSON.stringify({
+        resume,
+        jobDesc,
         systemPrompt: SYSTEM_PROMPT
-    })
-});
+      })
+    });
 
-const analysis = await response.json();
-
-if (!response.ok) {
-    throw new Error(analysis.error || `API error: ${response.status}`);
-}
-
-displayResults(analysis);
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(data.error?.message || `API error: ${response.status}`);
+    let analysis;
+    try {
+      analysis = await response.json();
+    } catch {
+      throw new Error('The server returned an invalid response. Please try again.');
     }
 
-    const aiResponse = data.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!aiResponse) throw new Error('Empty response from AI');
+    if (!response.ok) {
+      throw new Error(analysis.error || `API error: ${response.status}`);
+    }
 
-    // Extract JSON (AI might wrap in markdown)
-    const jsonMatch = aiResponse.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) throw new Error('AI did not return valid JSON');
-    
-    const analysis = JSON.parse(jsonMatch[0]);
-
-    // Validate structure
-    if (!analysis.ats_score || !analysis.strengths || !analysis.improvements) {
-      throw new Error('AI response missing required fields');
+    if (
+      typeof analysis.ats_score !== 'number' ||
+      !Array.isArray(analysis.strengths) ||
+      !Array.isArray(analysis.missing_keywords) ||
+      !Array.isArray(analysis.improvements)
+    ) {
+      throw new Error('The AI response format was unexpected. Please try again.');
     }
 
     displayResults(analysis);
@@ -534,10 +506,7 @@ displayResults(analysis);
         <div>
           <strong>Analysis Failed</strong><br>
           <span style="font-size: 13px;">${error.message}<br><br>
-          Common fixes:<br>
-          • Check your API key is correct<br>
-          • Wait 1 minute and try again (rate limit)<br>
-          • Make sure resume + job description are detailed</span>
+          Please check that the Gemini API key is configured in Vercel and try again.</span>
         </div>
       </div>`;
   } finally {
